@@ -66,11 +66,21 @@ Daraus folgt für Colab-GPUs:
 
 Das Notebook wählt die Stufe automatisch nach VRAM. Auf einer L4 passt Qwen 4 nicht.
 
+## Getestet (2026-12-05)
+
+- Colab-CPU-Runtime: llama.cpp-Server mit Qwen3.5-9B, Tunnel-URL → `/v1/models` und
+  Chat-Completion antworten; `connect.sh` + `qwen-colab` verbinden den Zima damit.
+- GPU-Quota der Google-AI-Abo war an dem Tag erschöpft („Nutzungslimits in Colab“) –
+  deshalb lief der Test auf CPU. Für GPU: Runtime-Typ auf GPU stellen, größere Stufe wird
+  automatisch gewählt.
+- `qwen-colab-single.ipynb` ist die Alles-in-einer-Zelle-Variante; `qwen-colab.ipynb`
+  die mehrzellige. Beide wählen den Port frei (8080 kann durch einen alten Server belegt sein).
+
 ## Grenzen
 
 - Der Tunnel ist offen (kein Passwort) – nur für die Laufzeit, danach gibt der Watchdog frei.
-- Noch nicht auf echter Colab-Hardware durchgelaufen; wahrscheinlichster Zeitfresser ist
-  der llama.cpp-CUDA-Build (5–10 min).
+- Pro neuem Colab-Notebook entsteht eine frische Runtime: Build und Modell werden neu geladen
+  (~10 min CPU / ~5 min GPU). Im selben Notebook-Nachlauf (gleiche Runtime) wird das übersprungen.
 - Der `colab-mcp`-Weg braucht zusätzlich einen eingeloggten Colab-Tab im Browser auf dem
   Client-Rechner – der llama.cpp-Weg oben braucht das nicht.
 
