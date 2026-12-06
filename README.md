@@ -66,13 +66,20 @@ Daraus folgt für Colab-GPUs:
 
 Das Notebook wählt die Stufe automatisch nach VRAM. Auf einer L4 passt Qwen 4 nicht.
 
-## Getestet (2026-12-05)
+## Getestet
 
+**2026-12-06 – GPU (T4, Konto ysamjo@gmail.com mit Colab-Quota):**
+- Prebuilt-CUDA-Binary (llama.cpp b13024) statt cmake-Build → Setup in ~5 min statt 20+.
+- Qwen3.5-9B läuft auf der T4, Tunnel-URL → `/v1/models` ok, Streaming-Completion ~12 s.
+- `connect.sh` + `qwen-colab` verbinden den Zima; Qwen-Code-CLI akzeptiert den Prompt
+  und generiert. Hinweis: Qwen3.5 denkt sehr viel (Reasoning) – auf einer T4 dauert eine
+  Antwort dadurch mehrere Minuten; `/thinking off` im CLI, ein größeres GPU-Tier oder
+  Qwen4 (ab A100) macht es deutlich schneller.
+
+**2026-12-05 – CPU (falsches Konto ohne Quota):**
 - Colab-CPU-Runtime: llama.cpp-Server mit Qwen3.5-9B, Tunnel-URL → `/v1/models` und
-  Chat-Completion antworten; `connect.sh` + `qwen-colab` verbinden den Zima damit.
-- GPU-Quota der Google-AI-Abo war an dem Tag erschöpft („Nutzungslimits in Colab“) –
-  deshalb lief der Test auf CPU. Für GPU: Runtime-Typ auf GPU stellen, größere Stufe wird
-  automatisch gewählt.
+  Chat-Completion antworteten; CPU-Completions überschreiten aber den 100-s-Tunnel-Cap
+  (trycloudflare 524) – CPU ist praktisch unbrauchbar.
 - `qwen-colab-single.ipynb` ist die Alles-in-einer-Zelle-Variante; `qwen-colab.ipynb`
   die mehrzellige. Beide wählen den Port frei (8080 kann durch einen alten Server belegt sein).
 
