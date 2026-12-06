@@ -1,44 +1,116 @@
-#!/usr/bin/env bash
-# Qwen-CLI auf dem Zima, deren Modell auf der Colab-GPU läuft.
-#   qwen-colab                      interaktiv, Modell automatisch vom Tunnel erkannt
-#   qwen-colab -m <modell>          explizit (z. B. qwen3.5-9b, qwen3.8-27b)
-#   qwen-colab -p "…"               Einmal-Auftrag, Ergebnis auf stdout
-#   qwen-colab /thinking off        Reasoning aus (Qwen3.5 denkt sonst sehr lange)
-# Die URL kommt aus colab-offload/connect.sh (…/.config/qwen-colab/url).
-set -euo pipefail
+#!/usr/bin/env python3
+"""
+qwen-colab – Colab-GPU-Client (Zima → Cloudflare-Tunnel → llama-server/T4)
 
-STATE_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/qwen-colab/url"
-if [ ! -s "$STATE_FILE" ]; then
-  echo "Keine Colab-URL eingetragen: erst 'colab-offload/connect.sh https://….trycloudflare.com' ausführen." >&2
-  exit 1
-fi
-url="$(cat "$STATE_FILE")"
+Ruft die GPU direkt per OpenAI-API auf, mit garantiertem enable_thinking=false
+(für ~5-15s Antwort statt >2min Reasoning).
+- Mit Argument:  einmalaufruf → Antwort auf stdout
+- Ohne Argument: interaktiver stdin/stdout-Modus
+"""
+import sys, os, json, time
 
-# Modell vom Tunnel übernehmen (entspricht der gewählten GPU-Stufe)
-model="$(curl -s --max-time 15 "$url/models" 2>/dev/null | python3 -c "
-import sys, json
+STATE    = os.path.expanduser("~/.config/qwen-colab/url")
+SETTINGS = os.path.expanduser("~/.qwen/settings.json")
+MODEL_GUESS = "qwen3.5-9b"   # fallback
+
+def load_config():
+    if not os.path.exists(STATE):
+        sys.exit("Keine Colab-URL – erst: cd ~/projects/ysamjo/colab-offload && ./connect.sh <url>")
+    url = open(STATE).read().strip().rstrip("/")
+    model = MODEL_GUESS; think = True
+    try:
+        s = json.load(open(SETTINGS))
+        models = s.get("modelProviders", {}).get("colab", {}).get("models", [])
+        if models:
+            model = models[0]["id"]
+            eb    = models[0].get("extraBody", {})
+            think = not (eb.get("enable_thinking") is False)
+    except Exception: pass
+    return url, model, think
+
+def get_server_model(url):
+    """Hole tatsaechlich laufendes Modell vom Server (nicht settings.json)."""
+    import urllib.request
+    try:
+        d = json.loads(urllib.request.urlopen(f"{url}/models", timeout=10).read())
+        ids = [m["id"] for m in d.get("data", [])]
+        return ids[0] if ids else None
+    except: return None
+
+def chat(url, model, prompt, think):
+    import urllib.request
+    body = {
+        "model": model,
+        "messages": [{"role": "user", "content": prompt}],
+        "max_tokens": 2048,
+        "stream": True,
+    }
+    if not think:
+        body["chat_template_kwargs"] = {"enable_thinking": False}
+    req = urllib.request.Request(
+        f"{url}/chat/completions",
+        data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json",
+                 "Authorization": f"Bearer {os.environ.get('QWEN_COLAB_KEY','colab')}"}
+    )
+    with urllib.request.urlopen(req, timeout=90) as r:
+        content, think_out = [], []
+        for raw in r:
+            line = raw.decode("utf-8", "replace").strip()
+            if not line.startswith("data: "): continue
+            if line[6:] == "[DONE]": break
+            try: d = json.loads(line[6:])
+            except: continue
+            delta = (d.get("choices") or [{}])[0].get("delta", {})
+            if delta.get("content"):
+                sys.stdout.write(delta["content"]); sys.stdout.flush()
+                content.append(delta["content"])
+            elif delta.get("reasoning_content"):
+                think_out.append(delta["reasoning_content"][:60])
+        if think_out:
+            sys.stderr.write(f"[qwen-colab] Reasoning: {''.join(think_out)[:80]}…\n")
+        return "".join(content)
+
+# --- main ---
+url, model, think = load_config()
+server_model = get_server_model(url)
+if server_model:
+    model = server_model
+
+# Args parsen
+prompt, extra_m = None, None
+i = 1
+while i < len(sys.argv):
+    a = sys.argv[i]
+    if a in ("-m", "--model") and i+1 < len(sys.argv):
+        extra_m = sys.argv[i+1]; i += 2
+    else:
+        prompt = sys.argv[i]; i += 1
+
+if extra_m: model = extra_m
+
+if not prompt:
+    # Kein Prompt -> interaktiver Modus (liest stdin Zeile fuer Zeile)
+    import readline
+    print(f"[qwen-colab] Modell={model} thinking={'AN' if think else 'AUS'} url={url}", file=sys.stderr)
+    print("Ctrl+D zum Beenden. Leerer Prompt = Trennen.", file=sys.stderr)
+    while True:
+        try:
+            line = input("\n> ")
+        except EOFError:
+            break
+        if not line.strip(): break
+        sys.stderr.write(f"[qwen-colab] -> {line[:60]}…\n")
+        chat(url, model, line, think)
+        print()
+    sys.exit(0)
+
+# Einmalaufruf
+sys.stderr.write(f"[qwen-colab] {model}: {prompt[:60]}…\n")
+t0 = time.time()
 try:
-    d = json.load(sys.stdin)
-    ids = [m['id'] for m in d.get('data', [])]
-    print(ids[0] if ids else '')
-except Exception:
-    pass
-" 2>/dev/null || true)"
-
-m=""
-args=()
-while [ $# -gt 0 ]; do
-  case "$1" in
-    -m|--model) m="$2"; shift 2 ;;
-    *) args+=("$1"); shift ;;
-  esac
-done
-[ -n "$m" ] && model="$m"
-[ -n "$model" ] || model="${QWEN_COLAB_MODEL:-}"
-if [ -z "$model" ]; then
-  echo "Kein Modell am Tunnel gefunden ($url) – Endpunkt prüfen." >&2
-  exit 1
-fi
-
-echo "[qwen-colab] Modell ${model} über ${url}" >&2
-exec qwen --openai-base-url "$url" --openai-api-key "${QWEN_COLAB_KEY:-colab}" -m "$model" "${args[@]}"
+    chat(url, model, prompt, think)
+    sys.stderr.write(f"[qwen-colab] Antwort in {time.time()-t0:.1f}s\n")
+except Exception as e:
+    sys.stderr.write(f"[qwen-colab] Fehler: {e}\n")
+    sys.exit(1)
