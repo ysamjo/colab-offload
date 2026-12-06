@@ -59,6 +59,8 @@ if not models:
 for m in models:
     m["baseUrl"] = url
     m.setdefault("envKey", "COLAB_API_KEY")
+    # T4 ist langsam mit Reasoning – Colab-GPU antwortet ohne Thinking (~5s statt >2min)
+    m["extraBody"] = {"enable_thinking": False}
 s.setdefault("env", {}).setdefault("COLAB_API_KEY", "colab")
 json.dump(s, open(path, "w"), indent=2, ensure_ascii=False)
 open(path, "a").write("\n")
