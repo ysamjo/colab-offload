@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Qwen-CLI auf dem Zima, deren Modell auf der Colab-GPU läuft.
-#   qwen-colab                      interaktiv, Standardmodell qwen4-35b-a3b
-#   qwen-colab -m qwen3.8-27b       andere Modellstufe
+#   qwen-colab                      interaktiv, Modell automatisch vom Tunnel erkannt
+#   qwen-colab -m <modell>          explizit (z. B. qwen3.5-9b, qwen3.8-27b)
 #   qwen-colab -p "…"               Einmal-Auftrag, Ergebnis auf stdout
+#   qwen-colab /thinking off        Reasoning aus (Qwen3.5 denkt sonst sehr lange)
 # Die URL kommt aus colab-offload/connect.sh (…/.config/qwen-colab/url).
 set -euo pipefail
 
@@ -13,13 +14,31 @@ if [ ! -s "$STATE_FILE" ]; then
 fi
 url="$(cat "$STATE_FILE")"
 
-model="${QWEN_COLAB_MODEL:-qwen4-35b-a3b}"
+# Modell vom Tunnel übernehmen (entspricht der gewählten GPU-Stufe)
+model="$(curl -s --max-time 15 "$url/models" 2>/dev/null | python3 -c "
+import sys, json
+try:
+    d = json.load(sys.stdin)
+    ids = [m['id'] for m in d.get('data', [])]
+    print(ids[0] if ids else '')
+except Exception:
+    pass
+" 2>/dev/null || true)"
+
+m=""
 args=()
 while [ $# -gt 0 ]; do
   case "$1" in
-    -m|--model) model="$2"; shift 2 ;;
+    -m|--model) m="$2"; shift 2 ;;
     *) args+=("$1"); shift ;;
   esac
 done
+[ -n "$m" ] && model="$m"
+[ -n "$model" ] || model="${QWEN_COLAB_MODEL:-}"
+if [ -z "$model" ]; then
+  echo "Kein Modell am Tunnel gefunden ($url) – Endpunkt prüfen." >&2
+  exit 1
+fi
 
+echo "[qwen-colab] Modell ${model} über ${url}" >&2
 exec qwen --openai-base-url "$url" --openai-api-key "${QWEN_COLAB_KEY:-colab}" -m "$model" "${args[@]}"
