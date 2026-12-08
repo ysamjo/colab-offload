@@ -18,7 +18,7 @@ if [ "$1" = "--status" ]; then
   url="$(cat "$STATE_FILE")"
   echo "URL:    $url"
   echo "Modelle: $MODELS"
-  curl -fsS --max-time 10 "$url/v1/models" > /dev/null && echo "Status: erreichbar" || echo "Status: NICHT erreichbar (Colab-Runtime beendet?)"
+  curl -fsS --max-time 10 "$url/models" > /dev/null && echo "Status: erreichbar" || echo "Status: NICHT erreichbar (Colab-Runtime beendet?)"
   exit 0
 fi
 
